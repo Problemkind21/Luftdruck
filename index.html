@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Luftdruck &amp; Migräne</title>
+<meta name="description" content="Luftdruck-Verlauf und Prognose mit Migräne-Tagebuch und Auswertung.">
+<meta name="theme-color" content="#257de0">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <div>
+    <h1 id="title">Luftdruck</h1>
+    <p class="sub" id="place">Petersdorf (86574)</p>
+  </div>
+  <button class="icon-btn" id="refresh" type="button" aria-label="Jetzt aktualisieren">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+  </button>
+</header>
+
+<main>
+  <!-- ===== Luftdruck ===== -->
+  <section id="tab-home" aria-labelledby="tt-home">
+    <h2 id="tt-home" class="sr" hidden>Luftdruck</h2>
+    <div id="banner" class="banner" hidden></div>
+
+    <div class="card">
+      <div class="now">
+        <div>
+          <div class="big"><span id="cur">–</span><small>hPa</small></div>
+          <p class="trend" id="trend">Daten werden geladen …</p>
+        </div>
+        <div id="state"></div>
+      </div>
+      <p class="muted" id="stamp" style="margin-top:8px"></p>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <h2>Verlauf und Prognose</h2>
+        <div class="seg" role="group" aria-label="Zeitraum der Prognose">
+          <button type="button" data-range="3" aria-pressed="false">3 Tage</button>
+          <button type="button" data-range="7" aria-pressed="true">7 Tage</button>
+        </div>
+      </div>
+      <div class="chart-host" id="chart" tabindex="0" role="img" aria-label="Luftdruck-Diagramm"></div>
+      <div class="legend" id="legend">
+        <span><i class="key-line"></i>Luftdruck (hPa)</span>
+        <span><i class="key-dia"></i>Migräne</span>
+        <span><i class="key-band"></i>Druckwechsel</span>
+        <span><i class="key-tint"></i>Prognose</span>
+      </div>
+      <ul class="alerts" id="alerts"></ul>
+    </div>
+
+    <div class="card">
+      <h2>Tage im Überblick</h2>
+      <p class="muted">Tagesmittel und Änderung zum Vortag</p>
+      <div class="days" id="days"></div>
+    </div>
+  </section>
+
+  <!-- ===== Tagebuch ===== -->
+  <section id="tab-diary" hidden>
+    <div class="fab-row"><button class="btn primary block" id="add" type="button">+ Migräne eintragen</button></div>
+    <div id="diary"></div>
+  </section>
+
+  <!-- ===== Auswertung ===== -->
+  <section id="tab-stats" hidden>
+    <div class="row" style="margin:6px 2px">
+      <div class="seg" role="group" aria-label="Zeitraum der Auswertung" id="strange">
+        <button type="button" data-days="30" aria-pressed="false">30 Tage</button>
+        <button type="button" data-days="90" aria-pressed="true">90 Tage</button>
+        <button type="button" data-days="365" aria-pressed="false">1 Jahr</button>
+        <button type="button" data-days="0" aria-pressed="false">Alles</button>
+      </div>
+    </div>
+    <div id="stats"></div>
+  </section>
+
+  <!-- ===== Einstellungen ===== -->
+  <section id="tab-more" hidden>
+    <div class="card">
+      <h2>Ort</h2>
+      <div class="set">
+        <div class="field"><label for="s-place">Name</label><input id="s-place" type="text" autocomplete="off"></div>
+        <div class="two">
+          <div class="field"><label for="s-lat">Breitengrad</label><input id="s-lat" type="number" step="0.001" inputmode="decimal"></div>
+          <div class="field"><label for="s-lon">Längengrad</label><input id="s-lon" type="number" step="0.001" inputmode="decimal"></div>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Warnschwelle</h2>
+      <p class="muted">Ab welcher Abweichung vom Vortag der Druck als „Druckwechsel“ markiert wird.</p>
+      <div class="field" style="margin-top:10px">
+        <div class="sevline"><span class="muted">Druckunterschied zu 24 Stunden vorher</span><b id="s-thr-v">6 hPa</b></div>
+        <input id="s-thr" type="range" min="3" max="12" step="1">
+      </div>
+      <p class="note-sm">Tipp: In der Auswertung steht, ab welchem Wechsel die Anfälle häufiger werden. Danach kann die Schwelle angepasst werden.</p>
+    </div>
+    <div class="card">
+      <h2>Daten sichern</h2>
+      <p class="muted">Alle Einträge bleiben nur auf diesem Handy (im Browser). Eine Sicherung schützt vor Verlust, z. B. beim Löschen der Browserdaten oder bei einem neuen Handy.</p>
+      <div class="set">
+        <button class="btn block" id="exp-json" type="button">Sicherung speichern (JSON)</button>
+        <button class="btn block" id="exp-csv" type="button">Tagebuch als Tabelle (CSV)</button>
+        <label class="btn block" style="display:block;text-align:center;cursor:pointer" for="imp">Sicherung einspielen
+          <input id="imp" type="file" accept="application/json,.json" hidden></label>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Info</h2>
+      <p class="note-sm" style="margin-top:4px">Luftdruck auf Meereshöhe umgerechnet (wie in Wetter-Apps). Wetterdaten von <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Die App aktualisiert sich beim Öffnen und alle 15 Minuten, solange sie geöffnet ist. Sie ersetzt keine ärztliche Beratung.</p>
+    </div>
+  </section>
+</main>
+
+<nav class="tabs" role="tablist" aria-label="Bereiche">
+  <button class="tab" role="tab" id="t-home" data-tab="home" aria-selected="true" aria-controls="tab-home" type="button">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/><circle cx="12" cy="16" r="1.2"/></svg>Luftdruck</button>
+  <button class="tab" role="tab" id="t-diary" data-tab="diary" aria-selected="false" aria-controls="tab-diary" type="button">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16H6z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>Tagebuch</button>
+  <button class="tab" role="tab" id="t-stats" data-tab="stats" aria-selected="false" aria-controls="tab-stats" type="button">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Auswertung</button>
+  <button class="tab" role="tab" id="t-more" data-tab="more" aria-selected="false" aria-controls="tab-more" type="button">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/><circle cx="9" cy="7" r="1.6" fill="currentColor"/><circle cx="15" cy="12" r="1.6" fill="currentColor"/><circle cx="8" cy="17" r="1.6" fill="currentColor"/></svg>Mehr</button>
+</nav>
+
+<dialog id="dlg" aria-labelledby="dlg-title">
+  <form class="form" id="form" method="dialog" novalidate>
+    <h2 id="dlg-title">Migräne eintragen</h2>
+    <div class="field">
+      <label for="f-when">Beginn</label>
+      <input id="f-when" type="datetime-local" required>
+    </div>
+    <div class="field">
+      <div class="sevline"><span class="lbl" style="margin:0">Stärke</span><span><b id="f-sev-v">5</b> <span class="muted" id="f-sev-t">mittel</span></span></div>
+      <input id="f-sev" type="range" min="1" max="10" step="1" value="5" aria-label="Stärke von 1 bis 10">
+    </div>
+    <div class="field">
+      <label for="f-dur">Dauer in Stunden (optional, wenn vorbei)</label>
+      <input id="f-dur" type="number" min="0" max="168" step="0.5" inputmode="decimal" placeholder="z. B. 6">
+    </div>
+    <div class="field">
+      <span class="lbl">Möglicher Auslöser</span>
+      <div class="chips" id="f-tags"></div>
+    </div>
+    <div class="field">
+      <label for="f-note">Notiz (optional)</label>
+      <textarea id="f-note" maxlength="500" placeholder="z. B. Medikament, Symptome, Besonderheiten"></textarea>
+    </div>
+    <div class="actions">
+      <button class="btn" type="button" id="f-cancel">Abbrechen</button>
+      <button class="btn primary" type="submit" id="f-save">Speichern</button>
+      <button class="btn danger" type="button" id="f-del" hidden>Eintrag löschen</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" hidden role="status"></div>
+
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

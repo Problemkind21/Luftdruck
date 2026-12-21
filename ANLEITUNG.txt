@@ -1,0 +1,40 @@
+LUFTDRUCK & MIGRÄNE – Anleitung
+================================
+
+Was ist das?
+Eine Web-App (läuft im Handy-Browser, lässt sich wie eine App auf den Startbildschirm legen).
+- Luftdruck für Petersdorf (86574): aktueller Wert, Verlauf, Prognose bis 7 Tage, Warnung bei starken Druckwechseln
+- Migräne-Tagebuch: Beginn, Stärke, Dauer, Auslöser, Notiz
+- Auswertung: Anfälle pro Monat, Kalender, Zusammenhang mit dem Luftdruck
+Wetterdaten: Open-Meteo.com (kostenlos, ohne Anmeldung). Die Einträge bleiben nur auf dem Handy.
+
+Wichtig: Der Ordner muss auf einen Webserver mit HTTPS (https://...), damit die App
+- sich auf den Startbildschirm legen lässt und
+- auch ohne Netz startet (Service Worker).
+
+Variante A – kostenlos, ohne eigenen Server (empfohlen)
+1. Auf netlify.com (oder GitHub Pages / Cloudflare Pages) ein kostenloses Konto anlegen.
+2. Den entpackten Ordner "migraene-luftdruck" per Drag & Drop hochladen (Netlify: "Add new site" > "Deploy manually").
+3. Die angezeigte Adresse (https://...) am Handy im Browser öffnen.
+
+Variante B – eigener Server (z. B. Synology)
+Nur sinnvoll, wenn die Adresse auch unterwegs per HTTPS erreichbar ist (DDNS + Zertifikat).
+1. Web Station: neue statische Webseite, Ordner "migraene-luftdruck" ins Web-Verzeichnis kopieren.
+2. Adresse am Handy öffnen.
+Ohne HTTPS und ohne Erreichbarkeit von außen läuft die App nur im Heim-WLAN.
+
+Auf den Startbildschirm legen
+- Chrome/Android: Menü (drei Punkte) > "Zum Startbildschirm hinzufügen" bzw. "App installieren"
+- Safari/iPhone: Teilen > "Zum Home-Bildschirm"
+
+Wichtig zu wissen
+- Aktualisierung: beim Öffnen und alle 15 Minuten, solange die App offen ist. Im Hintergrund (geschlossen) aktualisiert sich eine Web-App nicht.
+- Die Einträge liegen im Browser dieses Handys und gehören zur Adresse der App. Ändert sich die Adresse oder werden Browserdaten gelöscht, sind sie weg.
+  Deshalb regelmäßig unter "Mehr" > "Sicherung speichern" eine Sicherung anlegen. Dort lässt sie sich auch wieder einspielen
+  (z. B. aufs neue Handy). Die CSV-Tabelle kann man dem Arzt zeigen.
+- Ort oder Warnschwelle ändern: Reiter "Mehr".
+- Die Auswertung wird ab etwa 10 Einträgen aussagekräftig.
+
+Dateien
+index.html, style.css, app.js, logic.js – die App
+sw.js, manifest.webmanifest, icon-*.png – Offline-Betrieb und Startbildschirm-Symbol
