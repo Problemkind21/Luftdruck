@@ -193,5 +193,82 @@
     return { level: 'maybe', text: 'Leichte Tendenz, aber noch nicht eindeutig. Weiter eintragen.' };
   }
 
-  return { MS_H, MS_D, MONTHS, hourIdx, get, delta, dayKey, monthKey, merge, maxDelta, warnings, dailyStats, diaryStats, monthlyCounts, calendar, analyze, verdict };
+
+  /** Größte 24-h-Druckabweichung (vorzeichenbehaftet) innerhalb eines Kalendertags. */
+  function dayExposure(m, startMs) {
+    const s = new Date(startMs); s.setHours(0, 0, 0, 0);
+    const e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 1);
+    let best = null;
+    for (let h = hourIdx(s.getTime()); h < hourIdx(e.getTime()); h++) {
+      const d = delta(m, h, 24);
+      if (d != null && (best == null || Math.abs(d) > Math.abs(best))) best = d;
+    }
+    return best;
+  }
+
+  /** Ampel für einen Tag: low / mid / high nach der Warnschwelle. */
+  function dayRisk(m, startMs, thr) {
+    const peak = dayExposure(m, startMs);
+    if (peak == null) return null;
+    const a = Math.abs(peak);
+    return { peak, level: a >= thr ? 'high' : a >= thr * 0.6 ? 'mid' : 'low' };
+  }
+
+  /** Vergleich nach Tagen: Migräne-Tage vs. Tage ohne Migräne (aus Tagesabfrage), jeweils mit/ohne starken Druckwechsel. */
+  function analyzeDays(attacks, checks, m, thr, nowMs, fromMs) {
+    const status = {};
+    Object.keys(checks || {}).forEach(k => { status[k] = checks[k] === 'light' ? 'light' : 'none'; });
+    attacks.forEach(a => { status[dayKey(a.t)] = 'migraine'; });
+    const todayKey = dayKey(nowMs);
+    const rows = [];
+    Object.keys(status).sort().forEach(k => {
+      if (k >= todayKey) return; // nur abgeschlossene Tage
+      const start = new Date(k + 'T00:00:00').getTime();
+      if (fromMs && start < fromMs) return;
+      const peak = dayExposure(m, start);
+      if (peak == null) return;
+      rows.push({ key: k, status: status[k], peak });
+    });
+    const cmp = t => {
+      const s = rows.filter(r => Math.abs(r.peak) >= t), c = rows.filter(r => Math.abs(r.peak) < t);
+      const ms = s.filter(r => r.status === 'migraine').length, mc = c.filter(r => r.status === 'migraine').length;
+      return { thr: t, nStrong: s.length, migStrong: ms, pStrong: s.length ? 100 * ms / s.length : null, nCalm: c.length, migCalm: mc, pCalm: c.length ? 100 * mc / c.length : null };
+    };
+    const res = Object.assign({ rows, nDays: rows.length, nMig: rows.filter(r => r.status === 'migraine').length, nFree: rows.filter(r => r.status !== 'migraine').length }, cmp(thr));
+    res.table = [4, 6, 8, 10].map(cmp);
+    return res;
+  }
+
+  function verdictDays(r) {
+    if (!r || r.nMig < 5 || r.nFree < 10 || r.nStrong < 4 || r.nCalm < 4) {
+      return { level: 'few', text: 'Noch zu wenige Tage für eine verlässliche Aussage. Am meisten helfen Tage ohne Migräne: täglich kurz „Wie ist es heute?“ beantworten.' };
+    }
+    const diff = r.pStrong - r.pCalm;
+    if (diff >= 15 && r.pStrong >= r.pCalm * 1.5) return { level: 'yes', text: 'Auffällig: An Tagen mit starkem Druckwechsel kam Migräne deutlich häufiger vor.' };
+    if (diff <= 5) return { level: 'no', text: 'Bisher kein klarer Zusammenhang: An Tagen mit starkem Druckwechsel kam Migräne nicht häufiger vor.' };
+    return { level: 'maybe', text: 'Leichte Tendenz, aber noch nicht eindeutig. Weiter eintragen.' };
+  }
+
+  /** Medikamente: Einnahmen, Wirkung, Einnahmetage pro Monat. */
+  function medStats(attacks, nowMs, rangeDays) {
+    const inR = rangeDays ? attacks.filter(a => a.t >= nowMs - rangeDays * MS_D) : attacks;
+    const withMed = inR.filter(a => a.meds && a.meds.length);
+    const per = {};
+    withMed.forEach(a => a.meds.forEach(n => {
+      const o = per[n] || (per[n] = { name: n, count: 0, gut: 0, teilweise: 0, keine: 0 });
+      o.count++;
+      if (a.eff && o[a.eff] != null) o[a.eff]++;
+    }));
+    const list = Object.values(per).sort((a, b) => b.count - a.count);
+    const now = new Date(nowMs), months = [];
+    for (let i = 2; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = d.getFullYear() + '-' + pad(d.getMonth() + 1);
+      const days = new Set(attacks.filter(a => a.meds && a.meds.length && monthKey(a.t) === key).map(a => dayKey(a.t)));
+      months.push({ key, label: MONTHS[d.getMonth()], days: days.size });
+    }
+    return { n: withMed.length, medDays: new Set(withMed.map(a => dayKey(a.t))).size, list, months };
+  }
+
+  return { MS_H, MS_D, MONTHS, dayExposure, dayRisk, analyzeDays, verdictDays, medStats, hourIdx, get, delta, dayKey, monthKey, merge, maxDelta, warnings, dailyStats, diaryStats, monthlyCounts, calendar, analyze, verdict };
 });

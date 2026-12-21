@@ -50,14 +50,15 @@
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
   };
-  const K = { settings: 'mp.settings.v1', diary: 'mp.diary.v1', map: 'mp.map.v1', fc: 'mp.fc.v1', meta: 'mp.meta.v1' };
+  const K = { settings: 'mp.settings.v1', diary: 'mp.diary.v1', map: 'mp.map.v1', fc: 'mp.fc.v1', meta: 'mp.meta.v1', checks: 'mp.checks.v1' };
 
   const TAGS = ['Stress', 'Schlafmangel', 'Wetter', 'Zyklus', 'Alkohol', 'Essen', 'Bildschirm', 'Sonstiges'];
-  const DEFAULTS = { lat: 48.517, lon: 11.033, place: 'Petersdorf (86574)', thr: 6 };
+  const DEFAULTS = { lat: 48.517, lon: 11.033, place: 'Petersdorf (86574)', thr: 6, meds: [] };
 
   const state = {
     settings: Object.assign({}, DEFAULTS, store.get(K.settings, {})),
     attacks: store.get(K.diary, []),
+    checks: store.get(K.checks, {}),   // Tagesabfrage: {'2026-12-21': 'none' | 'light'}
     map: store.get(K.map, {}),      // Messwerte/Analyse (Vergangenheit)
     fc: store.get(K.fc, {}),         // Prognose (Zukunft), für Offline-Anzeige gespeichert
     all: {},
@@ -66,6 +67,8 @@
   };
   state.attacks = state.attacks.filter(a => a && typeof a.t === 'number');
   state.meta.error = null;
+  if (!Array.isArray(state.settings.meds)) state.settings.meds = [];
+  if (!state.checks || typeof state.checks !== 'object') state.checks = {};
   const now0 = new Date();
   state.cal = { y: now0.getFullYear(), m: now0.getMonth() };
   let refreshing = false;
@@ -77,6 +80,8 @@
     store.set(K.map, state.map);
   }
   const saveMeta = () => store.set(K.meta, { lastOk: state.meta.lastOk, cur: state.meta.cur, deep: state.meta.deep, arch: state.meta.arch });
+  const saveChecks = () => store.set(K.checks, state.checks);
+  const saveSettings = () => store.set(K.settings, state.settings);
   const saveDiary = () => { state.attacks.sort((a, b) => b.t - a.t); store.set(K.diary, state.attacks); };
 
   function toast(msg) {
@@ -385,7 +390,57 @@
     box.style.position = 'relative';
   }
 
-  function renderHome() { renderTop(); drawChart(); renderAlerts(); renderDays(); }
+  const RISK = {
+    low: { t: 'Niedrig', cls: 'ok', ic: ICON_OK },
+    mid: { t: 'Erhöht', cls: 'warn', ic: ICON_WARN },
+    high: { t: 'Hoch', cls: 'serious', ic: ICON_WARN }
+  };
+  function renderRisk() {
+    const box = $('#risk-tiles'); box.textContent = '';
+    const thr = state.settings.thr, d0 = new Date();
+    [[0, 'Heute'], [1, 'Morgen']].forEach(([off, label]) => {
+      const start = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + off).getTime();
+      const r = L.dayRisk(state.all, start, thr);
+      const tile = h('div', { class: 'rtile' }, h('div', { class: 'l', text: label }));
+      if (!r) tile.append(h('div', { class: 'muted', text: 'keine Daten' }));
+      else {
+        const c = RISK[r.level];
+        tile.append(h('span', { class: 'chip ' + c.cls }, icon(c.ic), c.t),
+          h('div', { class: 'm', text: (r.level === 'low' ? 'ruhig · ' : '') + (r.peak < 0 ? 'Druckfall' : 'Druckanstieg') + ' bis ' + f0(Math.abs(r.peak)) + ' hPa' }));
+      }
+      box.append(tile);
+    });
+  }
+
+  const CHECK_LABEL = { none: 'Kein Kopfschmerz', light: 'Leichter Kopfschmerz' };
+  function setCheck(key, val) { state.checks[key] = val; saveChecks(); renderCheckin(); toast('Gespeichert'); }
+  function renderCheckin() {
+    const box = $('#checkin'); box.textContent = '';
+    const d0 = new Date();
+    [[0, 'Wie ist es heute?', 'Heute'], [-1, 'Gestern nachtragen?', 'Gestern']].forEach(([off, q, name]) => {
+      const dayMs = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + off).getTime();
+      const key = L.dayKey(dayMs);
+      const hasAttack = state.attacks.some(a => L.dayKey(a.t) === key);
+      const st = hasAttack ? 'migraine' : state.checks[key] || null;
+      if (off === -1 && st) return;
+      const row = h('div', { class: 'ci' });
+      if (st) {
+        row.append(h('div', { class: 'ci-done' }, icon(ICON_OK), h('span', { text: name + ': ' + (st === 'migraine' ? 'Migräne eingetragen' : CHECK_LABEL[st]) }),
+          st === 'migraine' ? null : h('button', { class: 'link', type: 'button', text: 'ändern', onclick: () => { delete state.checks[key]; saveChecks(); renderCheckin(); } })));
+      } else {
+        row.append(h('div', { class: 'ci-q', text: q }),
+          h('div', { class: 'ci-b' },
+            h('button', { class: 'btn', type: 'button', text: CHECK_LABEL.none, onclick: () => setCheck(key, 'none') }),
+            h('button', { class: 'btn', type: 'button', text: CHECK_LABEL.light, onclick: () => setCheck(key, 'light') }),
+            h('button', { class: 'btn primary', type: 'button', text: 'Migräne eintragen', onclick: () => openDialog(null, off === 0 ? Date.now() : dayMs + 12 * MS_H) })));
+      }
+      box.append(row);
+    });
+    const hint = h('p', { class: 'note-sm', text: 'Auch Tage ohne Migräne zu erfassen macht die Auswertung deutlich genauer.' });
+    if (box.querySelector('.ci-q')) box.append(hint);
+  }
+
+  function renderHome() { renderTop(); renderRisk(); renderCheckin(); drawChart(); renderAlerts(); renderDays(); }
 
   /* ---------- Tagebuch ---------- */
   const sevWord = s => s <= 3 ? 'leicht' : s <= 6 ? 'mittel' : s <= 8 ? 'stark' : 'sehr stark';
@@ -412,6 +467,7 @@
         h('div', { class: 't', text: 'Stärke ' + sev + ' · ' + sevWord(sev) + (a.dur ? ' · ' + String(a.dur).replace('.', ',') + ' Std.' : '') }),
         h('div', { class: 'm', text: meta[0] }),
         pressureInfo(a) ? h('div', { class: 'm', text: pressureInfo(a) }) : null,
+        a.meds && a.meds.length ? h('div', { class: 'm', text: 'Medikament: ' + a.meds.join(', ') + (a.eff ? ' · Wirkung ' + (a.eff === 'keine' ? 'keine' : a.eff) : '') }) : null,
         a.tags && a.tags.length ? h('div', { class: 'tags' }, a.tags.map(t => h('span', { class: 'tag', text: t }))) : null,
         a.note ? h('div', { class: 'note', text: a.note }) : null);
       box.append(h('button', { class: 'entry', type: 'button', onclick: () => openDialog(a), 'aria-label': 'Eintrag bearbeiten: ' + fDate.format(a.t) }, badge, body));
@@ -419,23 +475,50 @@
   }
 
   const dlg = $('#dlg');
-  let editing = null;
+  let editing = null, selMeds = [], selEff = null;
+  const EFFS = [['gut', 'gut'], ['teilweise', 'teilweise'], ['keine', 'keine Wirkung']];
   function buildTagChips(sel) {
     const box = $('#f-tags'); box.textContent = '';
     TAGS.concat((sel || []).filter(t => !TAGS.includes(t))).forEach(t => {
       box.append(h('button', { class: 'chipbtn', type: 'button', 'aria-pressed': sel.includes(t) ? 'true' : 'false', text: t, onclick: ev => { const b = ev.currentTarget; b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'); } }));
     });
   }
+  function buildMedChips() {
+    const box = $('#f-meds'); box.textContent = '';
+    const names = state.settings.meds.concat(selMeds.filter(n => !state.settings.meds.includes(n)));
+    if (!names.length) { box.append(h('span', { class: 'muted', text: 'Noch keins gespeichert – unten hinzufügen.' })); return; }
+    names.forEach(n => box.append(h('button', { class: 'chipbtn', type: 'button', 'aria-pressed': selMeds.includes(n) ? 'true' : 'false', text: n, onclick: ev => {
+      const b = ev.currentTarget, on = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      selMeds = on ? selMeds.concat(n) : selMeds.filter(x => x !== n);
+    } })));
+  }
+  function buildEffChips() {
+    const box = $('#f-eff'); box.textContent = '';
+    EFFS.forEach(([v, label]) => box.append(h('button', { class: 'chipbtn', type: 'button', 'aria-pressed': selEff === v ? 'true' : 'false', text: label, onclick: () => { selEff = selEff === v ? null : v; buildEffChips(); } })));
+  }
+  function addMed() {
+    const inp = $('#f-newmed'), n = inp.value.trim();
+    if (!n) return;
+    if (!state.settings.meds.includes(n)) { state.settings.meds.push(n); saveSettings(); renderMedList(); }
+    if (!selMeds.includes(n)) selMeds.push(n);
+    inp.value = ''; buildMedChips();
+  }
+  $('#f-addmed').addEventListener('click', addMed);
+  $('#f-newmed').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); addMed(); } });
   function updateSevText() { const v = +$('#f-sev').value; $('#f-sev-v').textContent = v; $('#f-sev-t').textContent = sevWord(v); }
-  function openDialog(a) {
+  function openDialog(a, presetT) {
     editing = a || null;
     $('#dlg-title').textContent = a ? 'Eintrag bearbeiten' : 'Migräne eintragen';
-    $('#f-when').value = toInput(a ? a.t : Date.now());
+    $('#f-when').value = toInput(a ? a.t : (presetT || Date.now()));
     $('#f-when').max = toInput(Date.now() + 5 * 60000);
     $('#f-sev').value = a ? a.sev || 5 : 5;
     $('#f-dur').value = a && a.dur ? a.dur : '';
     $('#f-note').value = a && a.note ? a.note : '';
+    selMeds = a && a.meds ? a.meds.slice() : [];
+    selEff = a && a.eff ? a.eff : null;
     buildTagChips(a && a.tags ? a.tags : []);
+    buildMedChips(); buildEffChips();
     $('#f-del').hidden = !a;
     updateSevText();
     if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
@@ -461,10 +544,14 @@
       t, sev: +$('#f-sev').value,
       dur: isFinite(dur) && dur > 0 ? dur : null,
       tags: [...document.querySelectorAll('#f-tags .chipbtn[aria-pressed="true"]')].map(b => b.textContent),
+      meds: selMeds.slice(),
+      eff: selMeds.length ? selEff : null,
       note: $('#f-note').value.trim()
     };
     state.attacks = state.attacks.filter(x => !editing || x.id !== editing.id);
     state.attacks.push(rec);
+    const dk = L.dayKey(t);
+    if (state.checks[dk]) { delete state.checks[dk]; saveChecks(); }
     saveDiary(); closeDialog(); renderAll(); toast('Gespeichert');
     ensureCoverage();
   });
@@ -529,11 +616,12 @@
 
   function renderStats() {
     const box = $('#stats'); box.textContent = '';
-    if (!state.attacks.length) {
-      box.append(h('div', { class: 'card empty' }, h('p', { text: 'Noch keine Einträge zum Auswerten.' }), h('p', { class: 'muted', text: 'Trage im Tagebuch auf dem Handy jede Migräne ein – die Auswertung erscheint hier automatisch.' })));
+    if (!state.attacks.length && !Object.keys(state.checks).length) {
+      box.append(h('div', { class: 'card empty' }, h('p', { text: 'Noch keine Einträge zum Auswerten.' }), h('p', { class: 'muted', text: 'Beantworte auf der Startseite täglich „Wie ist es heute?“ und trage jede Migräne im Tagebuch ein – die Auswertung erscheint hier automatisch.' })));
       return;
     }
     const nowMs = Date.now(), list = statsAttacks();
+    const fromMs = state.statDays ? nowMs - state.statDays * MS_D : null;
     const st = L.diaryStats(state.attacks, nowMs, state.statDays);
 
     // Überblick
@@ -548,30 +636,72 @@
     // Luftdruck-Zusammenhang
     const thr = state.settings.thr;
     const res = L.analyze(list, state.all, thr, nowMs);
-    const c2 = card('Luftdruck und Anfälle', 'Wie stark hat sich der Druck in den 12 Stunden vor Beginn gegenüber dem Vortag verändert?');
-    if (!res.nUsed) {
-      c2.append(h('div', { class: 'verdict' }, 'Zu diesen Einträgen liegen noch keine Druckdaten vor. Sie werden beim Öffnen der App automatisch nachgeladen (Internet nötig).'));
-    } else {
+    const ad = L.analyzeDays(list, state.checks, state.all, thr, nowMs, fromMs);
+    const vd = L.verdictDays(ad);
+    const c2 = card('Luftdruck und Migräne', 'Hängen die Anfälle mit starken Druckwechseln zusammen? „Druckwechsel“ heißt: Der Druck weicht um ' + thr + ' hPa oder mehr von 24 Stunden vorher ab.');
+    if (vd.level !== 'few') {
+      c2.append(h('div', { class: 'verdict' },
+        h('div', { class: 'big2', text: 'An Tagen mit starkem Druckwechsel gab es in ' + pct(ad.pStrong) + ' Migräne, an ruhigen Tagen in ' + pct(ad.pCalm) }),
+        h('div', { class: 'muted', style: 'margin-top:4px', text: 'Ausgewertet: ' + ad.nStrong + ' Tage mit starkem und ' + ad.nCalm + ' Tage mit ruhigem Druck (' + ad.nMig + ' Migräne-Tage, ' + ad.nFree + ' Tage ohne).' }),
+        h('div', { style: 'margin-top:8px;font-weight:600', text: vd.text })));
+    } else if (res.nUsed) {
       const v = L.verdict(res);
       c2.append(h('div', { class: 'verdict' },
         h('div', { class: 'big2', text: res.strongN + ' von ' + res.nUsed + ' Anfällen (' + pct(res.strongPct) + ') begannen nach einem Druckwechsel ab ' + thr + ' hPa' }),
         h('div', { text: 'Zum Vergleich: Im gesamten Zeitraum gab es einen solchen Wechsel nur in ' + pct(res.basePct) + ' der Zeit.' }),
         h('div', { class: 'muted', style: 'margin-top:4px', text: 'Davon Druckfall: ' + res.fallN + ' · Druckanstieg: ' + res.riseN }),
         h('div', { style: 'margin-top:8px;font-weight:600', text: v.text })));
+      c2.append(h('p', { class: 'note-sm', text: 'Erfasst: ' + ad.nMig + ' Migräne-Tage und ' + ad.nFree + ' Tage ohne Migräne. Für den genaueren Tagesvergleich werden mindestens 5 und 10 gebraucht – dafür täglich „Wie ist es heute?“ beantworten.' }));
       if (res.nUsed < res.nTotal) c2.append(h('p', { class: 'note-sm', text: res.nTotal - res.nUsed + ' Eintrag/Einträge ohne Druckdaten wurden nicht berücksichtigt.' }));
+    } else {
+      c2.append(h('div', { class: 'verdict', text: list.length ? 'Zu diesen Einträgen liegen noch keine Druckdaten vor. Sie werden beim Öffnen der App automatisch nachgeladen (Internet nötig).' : 'Im gewählten Zeitraum gibt es keine Einträge.' }));
+    }
+    let relHost = null;
+    if (res.nUsed) {
       c2.append(h('h2', { text: 'Druckverlauf rund um den Anfall', style: 'margin-top:16px' }));
       c2.append(h('p', { class: 'muted', text: 'Änderung in hPa gegenüber dem Beginn, −48 bis +12 Stunden' }));
-      const rh = h('div', { class: 'chart-host', style: 'touch-action:auto' }); c2.append(rh);
+      relHost = h('div', { class: 'chart-host', style: 'touch-action:auto' }); c2.append(relHost);
+    }
+    if (vd.level !== 'few') {
+      c2.append(h('h2', { text: 'Ab welchem Wechsel?', style: 'margin-top:16px' }));
+      c2.append(h('p', { class: 'muted', text: 'Anteil der Tage mit Migräne, je nach Stärke des Druckwechsels' }));
+      c2.append(h('table', { class: 't' },
+        h('thead', null, h('tr', null, h('th', { text: 'Wechsel ab' }), h('th', { text: 'starker Wechsel' }), h('th', { text: 'ruhig' }))),
+        h('tbody', null, ad.table.map(r => h('tr', null, h('td', { text: r.thr + ' hPa' }), h('td', { text: pct(r.pStrong) + ' (' + r.nStrong + ' Tage)' }), h('td', { text: pct(r.pCalm) + ' (' + r.nCalm + ')' }))))));
+    } else if (res.nUsed) {
       c2.append(h('h2', { text: 'Ab welchem Wechsel?', style: 'margin-top:16px' }));
       c2.append(h('p', { class: 'muted', text: 'Anteil mit Druckwechsel ab … hPa (zu 24 Std. vorher)' }));
       c2.append(h('table', { class: 't' },
         h('thead', null, h('tr', null, h('th', { text: 'Wechsel ab' }), h('th', { text: 'vor Anfällen' }), h('th', { text: 'sonst' }))),
         h('tbody', null, res.table.map(r => h('tr', null, h('td', { text: r.thr + ' hPa' }), h('td', { text: pct(r.aPct) }), h('td', { text: pct(r.bPct) }))))));
-      c2.append(h('p', { class: 'note-sm', text: 'Hinweis: Das ist eine Beobachtung aus den eigenen Einträgen, kein Beweis. Auch Schlaf, Stress, Zyklus u. a. spielen mit.' }));
-      box.append(c2);
-      relChart(rh, res);
     }
-    if (!res.nUsed) box.append(c2);
+    c2.append(h('p', { class: 'note-sm', text: 'Hinweis: Das ist eine Beobachtung aus den eigenen Einträgen, kein Beweis. Auch Schlaf, Stress, Zyklus u. a. spielen mit.' }));
+    box.append(c2);
+    if (relHost) relChart(relHost, res);
+
+    // Medikamente
+    if (state.attacks.some(a => a.meds && a.meds.length)) {
+      const ms = L.medStats(state.attacks, nowMs, state.statDays);
+      const cm = card('Medikamente', 'Aus den Einträgen im Tagebuch');
+      cm.append(h('div', { class: 'tiles' }, tile(String(ms.n), 'Einnahmen im Zeitraum'), tile(String(ms.medDays), 'Tage mit Medikament')));
+      cm.append(h('h2', { text: 'Einnahmetage pro Monat', style: 'margin-top:14px' }));
+      cm.append(h('table', { class: 't' },
+        h('thead', null, h('tr', null, h('th', { text: 'Monat' }), h('th', { text: 'Tage' }))),
+        h('tbody', null, ms.months.map(m => h('tr', null, h('td', { text: m.label }), h('td', { text: String(m.days) }))))));
+      const over = ms.months.filter(m => m.days >= 10);
+      if (over.length) {
+        cm.append(h('ul', { class: 'alerts' }, h('li', null, icon(ICON_WARN), h('span', null, h('b', { text: 'Hinweis: ' }),
+          over.map(o => o.label + ' (' + o.days + ' Tage)').join(', ') + '. Ab 10 Einnahmetagen im Monat (bei einfachen Schmerzmitteln ab 15) bitte mit dem Arzt oder der Ärztin sprechen: Zu häufige Einnahme kann selbst Kopfschmerzen auslösen.'))));
+      }
+      if (ms.list.length) {
+        cm.append(h('h2', { text: 'Nach Medikament', style: 'margin-top:14px' }));
+        cm.append(h('table', { class: 't' },
+          h('thead', null, h('tr', null, h('th', { text: 'Medikament' }), h('th', { text: 'Anzahl' }), h('th', { text: 'gut / teils / keine' }))),
+          h('tbody', null, ms.list.map(o => h('tr', null, h('td', { text: o.name }), h('td', { text: String(o.count) }), h('td', { text: o.gut + ' / ' + o.teilweise + ' / ' + o.keine }))))));
+      }
+      cm.append(h('p', { class: 'note-sm', text: 'Gezählt werden nur Einnahmen, die im Tagebuch stehen.' }));
+      box.append(cm);
+    }
 
     // Monate
     const c3 = card('Anfälle pro Monat', 'Letzte 12 Monate');
@@ -592,15 +722,17 @@
     for (let i = 0; i < cal.offset; i++) grid.append(h('div'));
     const todayKey = L.dayKey(nowMs);
     cal.days.forEach(d => {
+      const chk = d.count ? null : state.checks[d.key];
       const cls = (d.count ? 'hit' : '') + (d.key === todayKey ? ' tdy' : '');
-      const inner = d.count ? [h('small', { text: d.day }), d.maxSev || '!'] : [String(d.day)];
-      const b = h('button', { type: 'button', class: cls, 'aria-label': d.day + '. ' + (d.count ? d.count + ' Anfall, max. Stärke ' + d.maxSev : 'kein Anfall'), onclick: () => {
-        detail.textContent = d.count ? d.day + '.' + (state.cal.m + 1) + '.: ' + d.count + (d.count > 1 ? ' Anfälle' : ' Anfall') + ', höchste Stärke ' + d.maxSev + ' (' + d.items.map(a => fTime.format(a.t)).join(', ') + ' Uhr)' : d.day + '.' + (state.cal.m + 1) + '.: kein Anfall';
-      } }, inner);
-      grid.append(b);
+      const inner = d.count ? [h('small', { text: d.day }), d.maxSev || '!'] : [String(d.day), chk ? h('span', { class: 'ck', text: chk === 'none' ? '✓' : '○' }) : null];
+      const lbl = d.count ? d.count + ' Anfall, max. Stärke ' + d.maxSev : chk === 'none' ? 'kein Kopfschmerz' : chk === 'light' ? 'leichter Kopfschmerz' : 'nichts erfasst';
+      grid.append(h('button', { type: 'button', class: cls, 'aria-label': d.day + '. ' + lbl, onclick: () => {
+        const dd = d.day + '.' + (state.cal.m + 1) + '.: ';
+        detail.textContent = d.count ? dd + d.count + (d.count > 1 ? ' Anfälle' : ' Anfall') + ', höchste Stärke ' + d.maxSev + ' (' + d.items.map(a => fTime.format(a.t)).join(', ') + ' Uhr)' : dd + lbl;
+      } }, inner));
     });
     c4.append(grid, detail);
-    c4.append(h('p', { class: 'note-sm', text: 'Zahl im Feld = höchste Stärke des Tages.' }));
+    c4.append(h('p', { class: 'note-sm', text: 'Rosa = Migräne (Zahl = höchste Stärke des Tages) · ✓ kein Kopfschmerz · ○ leichter Kopfschmerz' }));
     box.append(c4);
 
     // Auslöser
@@ -609,11 +741,97 @@
       c5.append(h('div', { class: 'tag-list' }, st.topTags.map(t => h('span', { class: 'tag', style: 'font-size:14px;padding:4px 10px', text: t.tag + ' · ' + t.count + '×' }))));
       box.append(c5);
     }
+
+    // Arztbericht
+    const c6 = card('Arztbericht', 'Eine Seite mit Zusammenfassung, Monatsübersicht und allen Anfällen – zum Zeigen, Drucken oder als PDF speichern.');
+    c6.append(h('button', { class: 'btn primary block', type: 'button', style: 'margin-top:10px', text: 'Arztbericht anzeigen', onclick: openReport }));
+    box.append(c6);
   }
 
+  /* ---------- Arztbericht ---------- */
+  let repMonths = 6;
+  const fShort = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  function renderReport() {
+    const body = $('#rep-body'); body.textContent = '';
+    const nowMs = Date.now(), thr = state.settings.thr;
+    const f = new Date(nowMs); f.setMonth(f.getMonth() - repMonths); f.setHours(0, 0, 0, 0);
+    const fromMs = f.getTime();
+    const list = state.attacks.filter(a => a.t >= fromMs).sort((a, b) => a.t - b.t);
+    const st = L.diaryStats(list, nowMs, 0), ms = L.medStats(list, nowMs, 0);
+    const durs = list.map(a => a.dur).filter(x => typeof x === 'number');
+    const eff = { gut: 0, teilweise: 0, keine: 0 };
+    list.forEach(a => { if (a.meds && a.meds.length && a.eff) eff[a.eff]++; });
+    const kv = (k, v) => h('tr', null, h('th', { text: k }), h('td', { text: v }));
+
+    body.append(h('h1', { text: 'Migräne-Tagebuch' }),
+      h('p', { class: 'rep-sub', text: 'Zeitraum ' + fShort.format(fromMs) + ' bis ' + fShort.format(nowMs) + ' · erstellt am ' + fShort.format(nowMs) }),
+      h('p', { class: 'rep-name', text: 'Name: ______________________________' }),
+      h('h2', { text: 'Zusammenfassung' }),
+      h('table', { class: 'rt kv' }, h('tbody', null,
+        kv('Migräne-Anfälle', String(list.length)),
+        kv('Tage mit Migräne', String(st.days)),
+        kv('Ø Stärke (1–10)', st.avgSev == null ? '–' : f1(st.avgSev) + ' (höchste ' + st.maxSev + ')'),
+        kv('Ø Dauer', durs.length ? f1(durs.reduce((x, y) => x + y, 0) / durs.length) + ' Std. (' + durs.length + ' Angaben)' : '–'),
+        kv('Tage mit Akutmedikament', String(ms.medDays)),
+        kv('Wirkung der Medikamente', ms.n ? 'gut ' + eff.gut + ' · teilweise ' + eff.teilweise + ' · keine ' + eff.keine : '–'),
+        kv('Häufige Auslöser', st.topTags.length ? st.topTags.map(t => t.tag + ' (' + t.count + '×)').join(', ') : '–'))));
+
+    const rows = [];
+    const cur = new Date(f.getFullYear(), f.getMonth(), 1);
+    while (cur.getTime() <= nowMs) {
+      const key = cur.getFullYear() + '-' + String(cur.getMonth() + 1).padStart(2, '0');
+      const inM = list.filter(a => L.monthKey(a.t) === key);
+      const sev = inM.map(a => a.sev).filter(x => typeof x === 'number');
+      const md = new Set(inM.filter(a => a.meds && a.meds.length).map(a => L.dayKey(a.t))).size;
+      rows.push(h('tr', null, h('td', { text: L.MONTHS[cur.getMonth()] + ' ' + cur.getFullYear() }), h('td', { text: String(inM.length) }), h('td', { text: sev.length ? f1(sev.reduce((x, y) => x + y, 0) / sev.length) : '–' }), h('td', { text: String(md) })));
+      cur.setMonth(cur.getMonth() + 1);
+    }
+    body.append(h('h2', { text: 'Monatsübersicht' }),
+      h('table', { class: 'rt' }, h('thead', null, h('tr', null, h('th', { text: 'Monat' }), h('th', { text: 'Anfälle' }), h('th', { text: 'Ø Stärke' }), h('th', { text: 'Tage mit Medikament' }))), h('tbody', null, rows)));
+
+    const res = L.analyze(list, state.all, thr, nowMs);
+    if (res.nUsed) {
+      body.append(h('h2', { text: 'Luftdruck' }),
+        h('p', { text: 'Bei ' + res.strongN + ' von ' + res.nUsed + ' Anfällen (' + pct(res.strongPct) + ') wich der Luftdruck in den 12 Stunden davor um ' + thr + ' hPa oder mehr von 24 Stunden zuvor ab. Im gesamten Zeitraum traf das auf ' + pct(res.basePct) + ' der Zeit zu. Beobachtung aus eigenen Aufzeichnungen, keine Diagnose.' }));
+    }
+
+    body.append(h('h2', { text: 'Alle Anfälle' }));
+    if (!list.length) body.append(h('p', { text: 'Im Zeitraum sind keine Anfälle eingetragen.' }));
+    else {
+      body.append(h('table', { class: 'rt' },
+        h('thead', null, h('tr', null, ['Datum', 'Zeit', 'Stärke', 'Dauer', 'Medikament (Wirkung)', 'Auslöser / Notiz', 'Luftdruck'].map(t => h('th', { text: t })))),
+        h('tbody', null, list.map(a => {
+          const hh = L.hourIdx(a.t), p = L.get(state.all, hh), d = L.delta(state.all, hh, 24);
+          const med = a.meds && a.meds.length ? a.meds.join(', ') + (a.eff ? ' (' + a.eff + ')' : '') : '–';
+          const txt = [(a.tags || []).join(', '), a.note].filter(Boolean).join(' – ') || '–';
+          return h('tr', null, h('td', { text: fShort.format(a.t) }), h('td', { text: fTime.format(a.t) }), h('td', { text: a.sev == null ? '–' : String(a.sev) }),
+            h('td', { text: a.dur ? String(a.dur).replace('.', ',') + ' Std.' : '–' }), h('td', { text: med }), h('td', { text: txt }),
+            h('td', { text: p == null ? '–' : f0(p) + ' hPa' + (d != null ? ' (' + fs1(d) + ')' : '') }));
+        }))));
+    }
+    body.append(h('p', { class: 'rep-foot', text: 'Erstellt mit der App „Luftdruck & Migräne“. Luftdruck auf Meereshöhe, in Klammern die Änderung zu 24 Stunden vorher. Wetterdaten: Open-Meteo.com. Keine ärztliche Diagnose.' }));
+  }
+  function openReport() { renderReport(); $('#report').hidden = false; document.body.classList.add('rep-open'); $('#report').scrollTop = 0; }
+  function closeReport() { $('#report').hidden = true; document.body.classList.remove('rep-open'); }
+  document.querySelectorAll('#rep-range [data-m]').forEach(b => b.addEventListener('click', () => {
+    repMonths = +b.dataset.m;
+    document.querySelectorAll('#rep-range [data-m]').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+    renderReport();
+  }));
+  $('#rep-close').addEventListener('click', closeReport);
+  $('#rep-print').addEventListener('click', () => { try { window.print(); } catch (e) { toast('Drucken geht hier nicht – bitte im Browser öffnen'); } });
+
   /* ---------- Einstellungen & Sicherung ---------- */
+  function renderMedList() {
+    const box = $('#s-meds'); box.textContent = '';
+    if (!state.settings.meds.length) { box.append(h('p', { class: 'muted', text: 'Noch keine gespeichert. Medikamente legst du direkt im Eintrag an.' })); return; }
+    state.settings.meds.forEach(n => box.append(h('div', { class: 'medrow' }, h('span', { text: n }),
+      h('button', { class: 'btn', type: 'button', text: 'Entfernen', 'aria-label': n + ' entfernen', onclick: () => { state.settings.meds = state.settings.meds.filter(x => x !== n); saveSettings(); renderMedList(); } }))));
+  }
+
   function bindSettings() {
     const s = state.settings;
+    renderMedList();
     $('#s-place').value = s.place; $('#s-lat').value = s.lat; $('#s-lon').value = s.lon;
     $('#s-thr').value = s.thr; $('#s-thr-v').textContent = s.thr + ' hPa';
     const save = () => store.set(K.settings, state.settings);
@@ -636,15 +854,15 @@
       setTimeout(() => URL.revokeObjectURL(url), 4000);
     };
     $('#exp-json').addEventListener('click', () => {
-      download('migraene-sicherung-' + L.dayKey(Date.now()) + '.json', 'application/json', JSON.stringify({ app: 'luftdruck-migraene', version: 1, exported: new Date().toISOString(), settings: state.settings, attacks: state.attacks }, null, 1));
+      download('migraene-sicherung-' + L.dayKey(Date.now()) + '.json', 'application/json', JSON.stringify({ app: 'luftdruck-migraene', version: 1, exported: new Date().toISOString(), settings: state.settings, attacks: state.attacks, checks: state.checks }, null, 1));
       toast('Sicherung gespeichert');
     });
     $('#exp-csv').addEventListener('click', () => {
       const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-      const rows = [['Datum', 'Uhrzeit', 'Stärke', 'Dauer_Std', 'Auslöser', 'Notiz', 'Luftdruck_hPa', 'Änderung_24h_hPa']];
+      const rows = [['Datum', 'Uhrzeit', 'Stärke', 'Dauer_Std', 'Auslöser', 'Medikamente', 'Wirkung', 'Notiz', 'Luftdruck_hPa', 'Änderung_24h_hPa']];
       state.attacks.slice().sort((a, b) => a.t - b.t).forEach(a => {
         const hh = L.hourIdx(a.t), p = L.get(state.all, hh), d = L.delta(state.all, hh, 24), dt = new Date(a.t);
-        rows.push([pad(dt.getDate()) + '.' + pad(dt.getMonth() + 1) + '.' + dt.getFullYear(), fTime.format(dt), a.sev, a.dur == null ? '' : String(a.dur).replace('.', ','), (a.tags || []).join(', '), a.note, p == null ? '' : String(p).replace('.', ','), d == null ? '' : String(Math.round(d * 10) / 10).replace('.', ',')]);
+        rows.push([pad(dt.getDate()) + '.' + pad(dt.getMonth() + 1) + '.' + dt.getFullYear(), fTime.format(dt), a.sev, a.dur == null ? '' : String(a.dur).replace('.', ','), (a.tags || []).join(', '), (a.meds || []).join(', '), a.eff || '', a.note, p == null ? '' : String(p).replace('.', ','), d == null ? '' : String(Math.round(d * 10) / 10).replace('.', ',')]);
       });
       download('migraene-tagebuch-' + L.dayKey(Date.now()) + '.csv', 'text/csv;charset=utf-8', '\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n'));
       toast('Tabelle gespeichert');
@@ -660,6 +878,8 @@
           const byId = new Map(state.attacks.map(a => [a.id, a]));
           list.forEach(a => byId.set(a.id || (a.t.toString(36) + Math.random().toString(36).slice(2, 5)), Object.assign({}, a, { id: a.id || (a.t.toString(36) + Math.random().toString(36).slice(2, 5)) })));
           state.attacks = [...byId.values()];
+          if (j.checks && typeof j.checks === 'object') { Object.keys(j.checks).forEach(k => { if (/^\d{4}-\d{2}-\d{2}$/.test(k) && (j.checks[k] === 'none' || j.checks[k] === 'light') && !state.checks[k]) state.checks[k] = j.checks[k]; }); saveChecks(); }
+          if (j.settings && Array.isArray(j.settings.meds)) { j.settings.meds.forEach(n => { if (typeof n === 'string' && n && !state.settings.meds.includes(n)) state.settings.meds.push(n); }); saveSettings(); renderMedList(); }
           saveDiary(); renderAll(); toast(list.length + ' Einträge eingespielt'); ensureCoverage();
         } catch (err) { toast('Datei konnte nicht gelesen werden'); }
         e.target.value = '';
@@ -712,6 +932,11 @@
   showTab('home');
   refresh(true);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloaded && !dlg.open && $('#report').hidden) { reloaded = true; location.reload(); }
+    });
     navigator.serviceWorker.register('sw.js').catch(() => { /* optional */ });
   }
   window.__mp = { state, L, refresh, renderAll, showTab }; // für Tests

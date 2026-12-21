@@ -40,6 +40,14 @@
       <p class="muted" id="stamp" style="margin-top:8px"></p>
     </div>
 
+    <div class="card" id="risk-card">
+      <h2>Risiko nach Luftdruck</h2>
+      <div class="rtiles" id="risk-tiles"></div>
+      <p class="note-sm">Einschätzung nur aus dem Luftdruck (Warnschwelle unter „Mehr“). Sie sagt nicht, wie es ihr tatsächlich geht.</p>
+    </div>
+
+    <div class="card" id="checkin"></div>
+
     <div class="card">
       <div class="row">
         <h2>Verlauf und Prognose</h2>
@@ -106,6 +114,11 @@
       <p class="note-sm">Tipp: In der Auswertung steht, ab welchem Wechsel die Anfälle häufiger werden. Danach kann die Schwelle angepasst werden.</p>
     </div>
     <div class="card">
+      <h2>Meine Medikamente</h2>
+      <p class="muted">Schnellauswahl im Eintrag. Bereits gespeicherte Einträge bleiben unverändert.</p>
+      <div id="s-meds" class="medlist"></div>
+    </div>
+    <div class="card">
       <h2>Daten sichern</h2>
       <p class="muted">Alle Einträge bleiben nur auf diesem Handy (im Browser). Eine Sicherung schützt vor Verlust, z. B. beim Löschen der Browserdaten oder bei einem neuen Handy.</p>
       <div class="set">
@@ -117,7 +130,7 @@
     </div>
     <div class="card">
       <h2>Info</h2>
-      <p class="note-sm" style="margin-top:4px">Luftdruck auf Meereshöhe umgerechnet (wie in Wetter-Apps). Wetterdaten von <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Die App aktualisiert sich beim Öffnen und alle 15 Minuten, solange sie geöffnet ist. Sie ersetzt keine ärztliche Beratung.</p>
+      <p class="note-sm" style="margin-top:4px">Luftdruck auf Meereshöhe umgerechnet (wie in Wetter-Apps). Wetterdaten von <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Die App aktualisiert sich beim Öffnen und alle 15 Minuten, solange sie geöffnet ist. Sie ersetzt keine ärztliche Beratung. Version 2.</p>
     </div>
   </section>
 </main>
@@ -153,6 +166,15 @@
       <div class="chips" id="f-tags"></div>
     </div>
     <div class="field">
+      <span class="lbl">Medikament</span>
+      <div class="chips" id="f-meds"></div>
+      <div class="addrow"><input id="f-newmed" type="text" placeholder="Neues Medikament, z. B. Ibuprofen 400" maxlength="40" autocomplete="off" aria-label="Neues Medikament"><button class="btn" type="button" id="f-addmed">Hinzufügen</button></div>
+    </div>
+    <div class="field">
+      <span class="lbl">Wirkung</span>
+      <div class="chips" id="f-eff"></div>
+    </div>
+    <div class="field">
       <label for="f-note">Notiz (optional)</label>
       <textarea id="f-note" maxlength="500" placeholder="z. B. Medikament, Symptome, Besonderheiten"></textarea>
     </div>
@@ -163,6 +185,18 @@
     </div>
   </form>
 </dialog>
+
+<section id="report" hidden aria-label="Arztbericht">
+  <div class="rep-bar noprint">
+    <div class="seg" role="group" aria-label="Zeitraum des Berichts" id="rep-range">
+      <button type="button" data-m="3" aria-pressed="false">3 Mon.</button>
+      <button type="button" data-m="6" aria-pressed="true">6 Mon.</button>
+      <button type="button" data-m="12" aria-pressed="false">12 Mon.</button>
+    </div>
+    <div class="rep-actions"><button class="btn primary" id="rep-print" type="button">Drucken / PDF</button><button class="btn" id="rep-close" type="button">Schließen</button></div>
+  </div>
+  <div id="rep-body" class="rep-body"></div>
+</section>
 
 <div class="toast" id="toast" hidden role="status"></div>
 
