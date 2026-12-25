@@ -241,3 +241,9 @@ table.rt.kv th { width: 42%; background: #f5f5f5; font-weight: 600; }
   .rep-body { padding: 0; max-width: none; }
   table.rt tr { page-break-inside: avoid; }
 }
+
+.switch { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-top: 8px; font-weight: 600; cursor: pointer; }
+.switch input { width: 24px; height: 24px; accent-color: var(--s1); flex: none; }
+#remind .form { padding: 20px; }
+#remind .link { justify-self: center; }
+input[type="time"] { width: 100%; min-height: 46px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--axis); background: var(--bg); color: var(--ink); font: inherit; }

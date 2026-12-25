@@ -105,6 +105,18 @@
       </div>
     </div>
     <div class="card">
+      <h2>Abend-Erinnerung</h2>
+      <p class="muted">Ein Fenster „Wie ist es heute?“ erscheint abends, sobald die App geöffnet ist und für heute noch nichts eingetragen wurde.</p>
+      <label class="switch"><input type="checkbox" id="s-remind"><span>Erinnerung einschalten</span></label>
+      <div class="field" style="margin-top:10px">
+        <label for="s-remind-at">Uhrzeit</label>
+        <input id="s-remind-at" type="time" value="20:00">
+      </div>
+      <p class="note-sm" id="s-remind-note"></p>
+      <button class="btn block" id="s-remind-test" type="button" hidden>Test-Benachrichtigung senden</button>
+    </div>
+
+    <div class="card">
       <h2>Warnschwelle</h2>
       <p class="muted">Ab welcher Abweichung vom Vortag der Druck als „Druckwechsel“ markiert wird.</p>
       <div class="field" style="margin-top:10px">
@@ -184,6 +196,19 @@
       <button class="btn danger" type="button" id="f-del" hidden>Eintrag löschen</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="remind" aria-labelledby="rm-title">
+  <div class="form">
+    <h2 id="rm-title">Wie ist es heute?</h2>
+    <p class="muted" style="margin-bottom:12px">Für heute ist noch nichts eingetragen.</p>
+    <div class="ci-b">
+      <button class="btn" type="button" id="rm-none">Kein Kopfschmerz</button>
+      <button class="btn" type="button" id="rm-light">Leichter Kopfschmerz</button>
+      <button class="btn primary" type="button" id="rm-mig">Migräne eintragen</button>
+      <button class="link" type="button" id="rm-later">Später erinnern</button>
+    </div>
+  </div>
 </dialog>
 
 <section id="report" hidden aria-label="Arztbericht">

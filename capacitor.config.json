@@ -1,0 +1,6 @@
+{
+  "appId": "de.petersdorf.luftdruck",
+  "appName": "Luftdruck",
+  "webDir": "www",
+  "android": { "backgroundColor": "#ffffff" }
+}

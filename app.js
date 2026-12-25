@@ -50,10 +50,21 @@
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
   };
-  const K = { settings: 'mp.settings.v1', diary: 'mp.diary.v1', map: 'mp.map.v1', fc: 'mp.fc.v1', meta: 'mp.meta.v1', checks: 'mp.checks.v1' };
+  const K = { settings: 'mp.settings.v1', diary: 'mp.diary.v1', map: 'mp.map.v1', fc: 'mp.fc.v1', meta: 'mp.meta.v1', checks: 'mp.checks.v1', remind: 'mp.remind.v1' };
+
+  /* ---------- Android-App (Capacitor): echte Benachrichtigungen, Teilen ---------- */
+  const CAP = window.Capacitor;
+  const NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform() && CAP.registerPlugin);
+  const LN = NATIVE ? CAP.registerPlugin('LocalNotifications') : null;
+  const FS = NATIVE ? CAP.registerPlugin('Filesystem') : null;
+  const SH = NATIVE ? CAP.registerPlugin('Share') : null;
+  async function nativeShare(name, text, title) {
+    const r = await FS.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
+    await SH.share({ title: title || name, dialogTitle: title || name, files: [r.uri] });
+  }
 
   const TAGS = ['Stress', 'Schlafmangel', 'Wetter', 'Zyklus', 'Alkohol', 'Essen', 'Bildschirm', 'Sonstiges'];
-  const DEFAULTS = { lat: 48.517, lon: 11.033, place: 'Petersdorf (86574)', thr: 6, meds: [] };
+  const DEFAULTS = { lat: 48.517, lon: 11.033, place: 'Petersdorf (86574)', thr: 6, meds: [], remind: true, remindAt: '20:00' };
 
   const state = {
     settings: Object.assign({}, DEFAULTS, store.get(K.settings, {})),
@@ -80,9 +91,9 @@
     store.set(K.map, state.map);
   }
   const saveMeta = () => store.set(K.meta, { lastOk: state.meta.lastOk, cur: state.meta.cur, deep: state.meta.deep, arch: state.meta.arch });
-  const saveChecks = () => store.set(K.checks, state.checks);
-  const saveSettings = () => store.set(K.settings, state.settings);
-  const saveDiary = () => { state.attacks.sort((a, b) => b.t - a.t); store.set(K.diary, state.attacks); };
+  const saveChecks = () => { store.set(K.checks, state.checks); scheduleNative(); };
+  const saveSettings = () => { store.set(K.settings, state.settings); scheduleNative(); };
+  const saveDiary = () => { state.attacks.sort((a, b) => b.t - a.t); store.set(K.diary, state.attacks); scheduleNative(); };
 
   function toast(msg) {
     const t = $('#toast');
@@ -819,7 +830,16 @@
     renderReport();
   }));
   $('#rep-close').addEventListener('click', closeReport);
-  $('#rep-print').addEventListener('click', () => { try { window.print(); } catch (e) { toast('Drucken geht hier nicht – bitte im Browser öffnen'); } });
+  if (NATIVE) $('#rep-print').textContent = 'Als Datei teilen';
+  $('#rep-print').addEventListener('click', () => {
+    if (NATIVE) {
+      const css = 'body{font:14px/1.45 system-ui,sans-serif;color:#111;max-width:800px;margin:16px auto;padding:0 12px}h1{font-size:22px;margin:0}h2{font-size:16px;margin:20px 0 6px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #bbb;padding:5px 7px;text-align:left;vertical-align:top}thead th{background:#eee}table.kv th{width:42%;background:#f5f5f5}.rep-sub,.rep-foot{color:#555}.rep-foot{font-size:12px;margin-top:18px}@media print{tr{page-break-inside:avoid}}';
+      const doc = '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Migräne-Tagebuch</title><style>' + css + '</style></head><body>' + $('#rep-body').innerHTML + '</body></html>';
+      nativeShare('Migraene-Arztbericht-' + L.dayKey(Date.now()) + '.html', doc, 'Arztbericht').catch(e => { if (!/cancel/i.test(String(e && e.message || e))) toast('Teilen fehlgeschlagen'); });
+      return;
+    }
+    try { window.print(); } catch (e) { toast('Drucken geht hier nicht – bitte im Browser öffnen'); }
+  });
 
   /* ---------- Einstellungen & Sicherung ---------- */
   function renderMedList() {
@@ -847,8 +867,17 @@
     $('#s-lat').addEventListener('change', geo); $('#s-lon').addEventListener('change', geo);
     $('#s-thr').addEventListener('input', e => { s.thr = +e.target.value; $('#s-thr-v').textContent = s.thr + ' hPa'; save(); renderHome(); });
     $('#s-thr').addEventListener('change', () => { if (state.tab === 'stats') renderStats(); });
+    $('#s-remind').checked = s.remind !== false;
+    $('#s-remind-at').value = /^\d{2}:\d{2}$/.test(s.remindAt) ? s.remindAt : '20:00';
+    $('#s-remind').addEventListener('change', e => { s.remind = e.target.checked; saveSettings(); if (!s.remind && rmDlg.open) rmDlg.close(); else checkReminder(); });
+    $('#s-remind-at').addEventListener('change', e => { if (/^\d{2}:\d{2}$/.test(e.target.value)) { s.remindAt = e.target.value; saveSettings(); toast('Gespeichert'); } });
 
+    $('#s-remind-note').textContent = NATIVE
+      ? 'Die App meldet sich abends selbst – auch wenn sie geschlossen ist – und nur, wenn für heute noch nichts eingetragen ist.'
+      : 'Im Browser erscheint das Fenster nur, wenn die App geöffnet ist. Eine automatische Meldung bei geschlossener App gibt es nur mit der Android-App.';
+    if (NATIVE) { $('#s-remind-test').hidden = false; $('#s-remind-test').addEventListener('click', testNotification); }
     const download = (name, type, text) => {
+      if (NATIVE) { nativeShare(name, text).catch(e => { if (!/cancel/i.test(String(e && e.message || e))) toast('Speichern fehlgeschlagen'); }); return; }
       const url = URL.createObjectURL(new Blob([text], { type }));
       const a = h('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
@@ -889,6 +918,74 @@
   }
 
   /* ---------- Steuerung ---------- */
+  /* ---------- Abend-Erinnerung ---------- */
+  const rmDlg = $('#remind');
+  const rmState = store.get(K.remind, {});   // {snooze: ms, done: 'YYYY-MM-DD'}
+  const saveRm = () => store.set(K.remind, rmState);
+  function dayDone(key) { return !!state.checks[key] || state.attacks.some(a => L.dayKey(a.t) === key); }
+  function checkReminder() {
+    if (state.settings.remind === false || rmDlg.open || dlg.open || !$('#report').hidden || document.hidden) return;
+    const now = new Date(), key = L.dayKey(now.getTime());
+    const m = /^(\d{2}):(\d{2})$/.exec(state.settings.remindAt || '20:00');
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), m ? +m[1] : 20, m ? +m[2] : 0).getTime();
+    if (now.getTime() < at || dayDone(key) || (rmState.snooze && now.getTime() < rmState.snooze)) return;
+    if (rmDlg.showModal) rmDlg.showModal(); else rmDlg.setAttribute('open', '');
+  }
+  function closeRm() { if (rmDlg.close) rmDlg.close(); else rmDlg.removeAttribute('open'); }
+  function answerRm(val) { setCheck(L.dayKey(Date.now()), val); closeRm(); }
+  $('#rm-none').addEventListener('click', () => answerRm('none'));
+  $('#rm-light').addEventListener('click', () => answerRm('light'));
+  $('#rm-mig').addEventListener('click', () => { closeRm(); openDialog(null, Date.now()); });
+  $('#rm-later').addEventListener('click', () => { rmState.snooze = Date.now() + 60 * 60 * 1000; saveRm(); closeRm(); });
+  rmDlg.addEventListener('cancel', () => { rmState.snooze = Date.now() + 60 * 60 * 1000; saveRm(); });
+
+  const REMIND_ID0 = 20000101;   // Benachrichtigungs-IDs = Datum als Zahl, z. B. 20261225
+  let schedBusy = false, schedAgain = false, permWarned = false;
+  async function scheduleNative() {
+    if (!LN) return;
+    if (schedBusy) { schedAgain = true; return; }
+    schedBusy = true;
+    try {
+      const pend = await LN.getPending();
+      const old = (pend.notifications || []).filter(n => n.id >= REMIND_ID0).map(n => ({ id: n.id }));
+      if (old.length) await LN.cancel({ notifications: old });
+      if (state.settings.remind === false) return;
+      let perm = await LN.checkPermissions();
+      if (perm.display !== 'granted') perm = await LN.requestPermissions();
+      if (perm.display !== 'granted') {
+        if (!permWarned) { permWarned = true; toast('Benachrichtigungen sind aus – bitte in den Android-Einstellungen für die App erlauben'); }
+        return;
+      }
+      await LN.createChannel({ id: 'abend', name: 'Abend-Erinnerung', description: 'Frage „Wie ist es heute?“', importance: 4, visibility: 1 });
+      const m = /^(\d{2}):(\d{2})$/.exec(state.settings.remindAt || '20:00');
+      const hh = m ? +m[1] : 20, mm = m ? +m[2] : 0;
+      const now = new Date(), list = [];
+      for (let d = 0; d < 30; d++) {
+        const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d, hh, mm, 0);
+        if (at.getTime() < Date.now() + 10000) continue;
+        const key = L.dayKey(at.getTime());
+        if (d === 0 && dayDone(key)) continue;
+        list.push({ id: +key.replace(/-/g, ''), title: 'Luftdruck-App', body: 'Wie ist es heute? Kurz eintragen.', channelId: 'abend', smallIcon: 'ic_stat_luftdruck', schedule: { at, allowWhileIdle: true } });
+      }
+      if (list.length) await LN.schedule({ notifications: list });
+    } catch (e) {
+      console.error('Erinnerung planen fehlgeschlagen', e);
+    } finally {
+      schedBusy = false;
+      if (schedAgain) { schedAgain = false; scheduleNative(); }
+    }
+  }
+  async function testNotification() {
+    try {
+      let perm = await LN.checkPermissions();
+      if (perm.display !== 'granted') perm = await LN.requestPermissions();
+      if (perm.display !== 'granted') { toast('Benachrichtigungen sind für die App ausgeschaltet'); return; }
+      await LN.createChannel({ id: 'abend', name: 'Abend-Erinnerung', description: 'Frage „Wie ist es heute?“', importance: 4, visibility: 1 });
+      await LN.schedule({ notifications: [{ id: 1, title: 'Luftdruck-App', body: 'Test: So sieht die Erinnerung aus.', channelId: 'abend', smallIcon: 'ic_stat_luftdruck', schedule: { at: new Date(Date.now() + 10000), allowWhileIdle: true } }] });
+      toast('Test kommt in 10 Sekunden – App ruhig schließen');
+    } catch (e) { toast('Test fehlgeschlagen: ' + (e && e.message || e)); }
+  }
+
   function renderAll() {
     if (state.tab === 'home') renderHome();
     else if (state.tab === 'diary') renderDiary();
@@ -921,7 +1018,10 @@
   let rt;
   if (window.ResizeObserver) new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { if (state.tab === 'home') drawChart(); else if (state.tab === 'stats') renderStats(); }, 120); }).observe(document.body);
 
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(false); renderAll(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(false); renderAll(); checkReminder(); scheduleNative(); } });
+  setInterval(checkReminder, 30 * 1000);
+  setTimeout(checkReminder, 1500);
+  setTimeout(scheduleNative, 2500);
   window.addEventListener('online', () => refresh(true));
   setInterval(() => { if (!document.hidden) { refresh(false); if (state.tab === 'home') renderHome(); } }, 15 * 60 * 1000);
   setInterval(() => { if (!document.hidden && state.tab === 'home') renderTop(); }, 60 * 1000);
@@ -931,7 +1031,7 @@
   bindSettings();
   showTab('home');
   refresh(true);
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  if (!NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     const hadController = !!navigator.serviceWorker.controller;
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {

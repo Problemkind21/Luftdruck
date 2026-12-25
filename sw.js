@@ -1,5 +1,5 @@
 /* Offline-Hülle: App-Dateien werden zwischengespeichert, Wetterdaten immer frisch aus dem Netz. */
-const CACHE = 'luftdruck-migraene-v2';
+const CACHE = 'luftdruck-migraene-v4';
 const FILES = ['./', 'index.html', 'style.css', 'logic.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
