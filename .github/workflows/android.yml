@@ -26,6 +26,9 @@ jobs:
       - name: Capacitor installieren und Android-Projekt erzeugen
         run: |
           npm install --no-audit --no-fund
+          cp node_modules/@capacitor/core/dist/capacitor.js www/capacitor.js
+          sed -i 's#<script src="logic.js"></script>#<script src="capacitor.js"></script>\n<script src="logic.js"></script>#' www/index.html
+          grep -c 'capacitor.js' www/index.html
           npx cap add android
           pip install pillow
           python3 apk/prepare.py
