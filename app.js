@@ -69,6 +69,7 @@
   const state = {
     settings: Object.assign({}, DEFAULTS, store.get(K.settings, {})),
     attacks: store.get(K.diary, []),
+    atkShown: 4,
     checks: store.get(K.checks, {}),   // Tagesabfrage: {'2026-12-21': 'none' | 'light'}
     map: store.get(K.map, {}),      // Messwerte/Analyse (Vergangenheit)
     fc: store.get(K.fc, {}),         // Prognose (Zukunft), für Offline-Anzeige gespeichert
@@ -138,7 +139,7 @@
     return getJson('https://api.open-meteo.com/v1/forecast?' + qs('&current=pressure_msl&past_days=' + pastDays + '&forecast_days=8'));
   }
   async function fetchArchive(t) {
-    const j = await getJson('https://archive-api.open-meteo.com/v1/archive?' + qs('&start_date=' + L.dayKey(t - 4 * MS_D) + '&end_date=' + L.dayKey(t + MS_D)));
+    const j = await getJson('https://archive-api.open-meteo.com/v1/archive?' + qs('&start_date=' + L.dayKey(t - 4 * MS_D) + '&end_date=' + L.dayKey(t + 3 * MS_D)));
     if (j && j.hourly) L.merge(state.map, j.hourly.time, j.hourly.pressure_msl, L.hourIdx(Date.now()));
     rebuildAll(); saveMap();
   }
@@ -625,6 +626,78 @@
     host.append(h('div', { class: 'legend' }, h('span', null, h('i', { class: 'key-line' }), 'Mittelwert aller Anfälle'), h('span', null, h('i', { class: 'key-line', style: 'opacity:.3;border-top-width:1px' }), 'einzelne Anfälle')));
   }
 
+  /* Luftdruck rund um einen Anfall: 2 Tage davor bis 2 Tage danach (soweit schon vergangen) */
+  function attackChart(host, a) {
+    host.textContent = '';
+    const now = Date.now(), fromMs = a.t - 48 * MS_H, toMs = Math.min(a.t + 48 * MS_H, now);
+    const w = Math.max(280, Math.round(host.clientWidth || 320)), hgt = 190, m = { l: 40, r: 10, t: 22, b: 26 };
+    const pts = [];
+    for (let hh = L.hourIdx(fromMs); hh <= L.hourIdx(toMs); hh++) pts.push({ t: hh * MS_H, v: L.get(state.all, hh) });
+    const vals = pts.map(q => q.v).filter(v => v != null);
+    if (vals.length < 6) { host.append(h('p', { class: 'empty', text: state.meta.error ? 'Keine Druckdaten – bitte Internetverbindung prüfen.' : 'Für diesen Zeitpunkt liegen noch keine Druckdaten vor.' })); return; }
+    const lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), step = niceStep(hi - lo);
+    const ymin = Math.floor((lo - 1) / step) * step, ymax = Math.ceil((hi + 1) / step) * step;
+    const pw = w - m.l - m.r, ph = hgt - m.t - m.b, span = (a.t + 48 * MS_H) - fromMs;
+    const x = t => m.l + (t - fromMs) / span * pw, y = v => m.t + (ymax - v) / (ymax - ymin) * ph;
+    const svg = sv('svg', { viewBox: '0 0 ' + w + ' ' + hgt, role: 'img', 'aria-label': 'Luftdruck von 2 Tagen vor bis 2 Tage nach dem Anfall am ' + fDate.format(a.t) });
+    for (let v = ymin; v <= ymax; v += step) {
+      svg.append(sv('line', { class: v === ymin ? 'axis' : 'grid', x1: m.l, x2: m.l + pw, y1: y(v), y2: y(v) }));
+      svg.append(sv('text', { x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end' }, f0(v)));
+    }
+    svg.append(sv('text', { x: m.l - 6, y: 10, 'text-anchor': 'end' }, 'hPa'));
+    // noch nicht vergangene Zeit grau
+    if (toMs < a.t + 48 * MS_H) svg.append(sv('rect', { x: x(toMs), y: m.t, width: Math.max(0, m.l + pw - x(toMs)), height: ph, fill: 'var(--tint)' }));
+    // Tage
+    const d = new Date(fromMs); d.setHours(0, 0, 0, 0);
+    const endMs = a.t + 48 * MS_H;
+    for (; d.getTime() < endMs; d.setDate(d.getDate() + 1)) {
+      const t0 = d.getTime(), nx = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+      if (t0 > fromMs) svg.append(sv('line', { class: 'grid', x1: x(t0), x2: x(t0), y1: m.t, y2: m.t + ph }));
+      const t1 = Math.max(t0, fromMs), t2 = Math.min(nx, endMs);
+      if (x(t2) - x(t1) < 34) continue;
+      svg.append(sv('text', { x: (x(t1) + x(t2)) / 2, y: hgt - 7, 'text-anchor': 'middle' }, fWD.format(d).replace('.', '') + ' ' + fDM.format(d)));
+    }
+    // Druckwechsel-Bänder
+    L.warnings(state.all, L.hourIdx(fromMs), L.hourIdx(toMs), state.settings.thr).forEach(wr => {
+      const x0 = Math.max(m.l, x(wr.startH * MS_H)), x1 = Math.min(m.l + pw, x((wr.endH + 1) * MS_H));
+      if (x1 > x0) svg.append(sv('rect', { x: x0, y: m.t, width: x1 - x0, height: ph, fill: 'var(--warn-bg)' }));
+    });
+    // Druckkurve
+    let dl = '', pen = false;
+    pts.forEach(q => { if (q.v == null) { pen = false; return; } dl += (pen ? 'L' : 'M') + x(q.t).toFixed(1) + ',' + y(q.v).toFixed(1); pen = true; });
+    svg.append(sv('path', { d: dl, fill: 'none', stroke: 'var(--s1)', 'stroke-width': '2.2', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    // Anfall
+    const ax = x(a.t), v0 = L.get(state.all, L.hourIdx(a.t)), ay = v0 != null ? y(v0) : m.t + ph - 8;
+    svg.append(sv('line', { x1: ax, x2: ax, y1: m.t, y2: m.t + ph, stroke: 'var(--s2)', 'stroke-width': '1.5', opacity: '0.7' }));
+    svg.append(sv('polygon', { points: [[ax, ay - 6], [ax + 6, ay], [ax, ay + 6], [ax - 6, ay]].map(q => q.join(',')).join(' '), fill: 'var(--s2)', stroke: 'var(--surface)', 'stroke-width': '2' }));
+    svg.append(sv('text', { x: Math.min(Math.max(ax, m.l + 30), m.l + pw - 30), y: 12, 'text-anchor': 'middle', style: 'font-weight:600' }, 'Anfall ' + fTime.format(a.t)));
+    host.append(svg);
+  }
+  function attackCharts(list) {
+    const c = card('Luftdruck rund um jeden Anfall', 'Der Luftdruck von 2 Tagen davor bis 2 Tage danach, soweit schon vergangen. So siehst du auf einen Blick, ob vor dem Anfall der Druck gefallen oder gestiegen ist.');
+    const sorted = list.slice().sort((p, q) => q.t - p.t);
+    if (!sorted.length) { c.append(h('p', { class: 'empty', text: 'Im gewählten Zeitraum ist kein Anfall eingetragen.' })); return { card: c, draw: () => {} }; }
+    c.append(h('div', { class: 'legend' }, h('span', null, h('i', { class: 'key-line' }), 'Luftdruck'), h('span', null, h('i', { class: 'key-band' }), 'starker Druckwechsel'), h('span', null, h('i', { class: 'key-dia' }), 'Anfall')));
+    const shown = sorted.slice(0, state.atkShown), hosts = [];
+    shown.forEach(a => {
+      const hh = L.hourIdx(a.t), thr = state.settings.thr;
+      const d24 = L.delta(state.all, hh, 24), mx = L.maxDelta(state.all, hh, 12);
+      const strong = mx != null && Math.abs(mx) >= thr;
+      const head = h('div', { class: 'atk-h' },
+        h('b', { text: fWT.format(a.t).replace(',', '') + ' Uhr · ' + fDM.format(a.t) + (a.sev != null ? ' · Stärke ' + a.sev : '') }));
+      const info = h('div', { class: 'atk-i' });
+      if (mx == null) info.append(h('span', { class: 'muted', text: 'keine Druckdaten' }));
+      else info.append(
+        h('span', { class: 'chip ' + (strong ? 'warn' : 'ok') }, icon(strong ? ICON_WARN : ICON_OK), strong ? (mx < 0 ? 'Druckfall' : 'Druckanstieg') : 'ruhiger Druck'),
+        h('span', { class: 'muted', text: 'größte Änderung in den 12 Std. davor: ' + fs1(mx) + ' hPa' + (d24 != null ? ' · zum Anfallsbeginn: ' + fs1(d24) + ' hPa' : '') }));
+      const host = h('div', { class: 'chart-host', style: 'touch-action:auto' });
+      hosts.push([host, a]);
+      c.append(h('div', { class: 'atk' }, head, info, host));
+    });
+    if (sorted.length > shown.length) c.append(h('button', { class: 'btn block', type: 'button', style: 'margin-top:12px', text: 'Weitere Anfälle anzeigen (' + (sorted.length - shown.length) + ')', onclick: () => { state.atkShown += 5; renderStats(); } }));
+    return { card: c, draw: () => hosts.forEach(([host, a]) => attackChart(host, a)) };
+  }
+
   function renderStats() {
     const box = $('#stats'); box.textContent = '';
     if (!state.attacks.length && !Object.keys(state.checks).length) {
@@ -689,6 +762,9 @@
     c2.append(h('p', { class: 'note-sm', text: 'Hinweis: Das ist eine Beobachtung aus den eigenen Einträgen, kein Beweis. Auch Schlaf, Stress, Zyklus u. a. spielen mit.' }));
     box.append(c2);
     if (relHost) relChart(relHost, res);
+    const ac = attackCharts(list);
+    box.append(ac.card);
+    ac.draw();
 
     // Medikamente
     if (state.attacks.some(a => a.meds && a.meds.length)) {
