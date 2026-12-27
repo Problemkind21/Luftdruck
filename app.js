@@ -42,6 +42,7 @@
   const fDM = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'numeric' });
   const fDate = new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
   const fTime = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const fShortDT = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   const fMonthLong = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric' });
   const pad = n => String(n).padStart(2, '0');
   const toInput = ms => { const d = new Date(ms); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
@@ -50,7 +51,7 @@
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
   };
-  const K = { settings: 'mp.settings.v1', diary: 'mp.diary.v1', map: 'mp.map.v1', fc: 'mp.fc.v1', meta: 'mp.meta.v1', checks: 'mp.checks.v1', remind: 'mp.remind.v1' };
+  const K = { settings: 'mp.settings.v1', diary: 'mp.diary.v1', map: 'mp.map.v1', fc: 'mp.fc.v1', meta: 'mp.meta.v1', checks: 'mp.checks.v1', remind: 'mp.remind.v1', follow: 'mp.follow.v1', bk: 'mp.backup.v1' };
 
   /* ---------- Android-App (Capacitor): echte Benachrichtigungen, Teilen ---------- */
   const CAP = window.Capacitor;
@@ -64,12 +65,13 @@
   }
 
   const TAGS = ['Stress', 'Schlafmangel', 'Wetter', 'Zyklus', 'Alkohol', 'Essen', 'Bildschirm', 'Sonstiges'];
-  const DEFAULTS = { lat: 48.517, lon: 11.033, place: 'Petersdorf (86574)', thr: 6, meds: [], remind: true, remindAt: '20:00' };
+  const DEFAULTS = { lat: 48.517, lon: 11.033, place: 'Petersdorf (86574)', thr: 6, meds: [], remind: true, remindAt: '20:00', followUp: true, followUpMin: 120, autoBackup: true };
 
   const state = {
     settings: Object.assign({}, DEFAULTS, store.get(K.settings, {})),
     attacks: store.get(K.diary, []),
     atkShown: 4,
+    follow: store.get(K.follow, []),   // Nachfrage zur Wirkung: [{id: Anfalls-ID, due: ms}]
     checks: store.get(K.checks, {}),   // Tagesabfrage: {'2026-12-21': 'none' | 'light'}
     map: store.get(K.map, {}),      // Messwerte/Analyse (Vergangenheit)
     fc: store.get(K.fc, {}),         // Prognose (Zukunft), für Offline-Anzeige gespeichert
@@ -81,6 +83,7 @@
   state.meta.error = null;
   if (!Array.isArray(state.settings.meds)) state.settings.meds = [];
   if (!state.checks || typeof state.checks !== 'object') state.checks = {};
+  if (!Array.isArray(state.follow)) state.follow = [];
   const now0 = new Date();
   state.cal = { y: now0.getFullYear(), m: now0.getMonth() };
   let refreshing = false;
@@ -92,9 +95,12 @@
     store.set(K.map, state.map);
   }
   const saveMeta = () => store.set(K.meta, { lastOk: state.meta.lastOk, cur: state.meta.cur, deep: state.meta.deep, arch: state.meta.arch });
-  const saveChecks = () => { store.set(K.checks, state.checks); scheduleNative(); };
-  const saveSettings = () => { store.set(K.settings, state.settings); scheduleNative(); };
-  const saveDiary = () => { state.attacks.sort((a, b) => b.t - a.t); store.set(K.diary, state.attacks); scheduleNative(); };
+  const bk = store.get(K.bk, {});   // {last: ms, dirty: ms, err: text}
+  const markDirty = () => { bk.dirty = Date.now(); store.set(K.bk, bk); };
+  const saveChecks = () => { store.set(K.checks, state.checks); markDirty(); scheduleNative(); };
+  const saveSettings = () => { store.set(K.settings, state.settings); markDirty(); scheduleNative(); };
+  const saveDiary = () => { state.attacks.sort((a, b) => b.t - a.t); store.set(K.diary, state.attacks); markDirty(); scheduleNative(); };
+  const saveFollow = () => { store.set(K.follow, state.follow); scheduleNative(); };
 
   function toast(msg) {
     const t = $('#toast');
@@ -543,6 +549,7 @@
     if (!editing) return;
     if (!confirm('Diesen Eintrag wirklich löschen?')) return;
     state.attacks = state.attacks.filter(x => x.id !== editing.id);
+    state.follow = state.follow.filter(f => f.id !== editing.id); saveFollow();
     saveDiary(); closeDialog(); renderAll(); toast('Eintrag gelöscht');
   });
   $('#form').addEventListener('submit', ev => {
@@ -564,6 +571,12 @@
     state.attacks.push(rec);
     const dk = L.dayKey(t);
     if (state.checks[dk]) { delete state.checks[dk]; saveChecks(); }
+    const hadMeds = !!(editing && editing.meds && editing.meds.length);
+    state.follow = state.follow.filter(f => f.id !== rec.id);
+    if (state.settings.followUp !== false && rec.meds.length && !rec.eff && !hadMeds) {
+      state.follow.push({ id: rec.id, due: Date.now() + (+state.settings.followUpMin || 120) * 60000 });
+    }
+    saveFollow();
     saveDiary(); closeDialog(); renderAll(); toast('Gespeichert');
     ensureCoverage();
   });
@@ -948,6 +961,18 @@
     $('#s-remind').addEventListener('change', e => { s.remind = e.target.checked; saveSettings(); if (!s.remind && rmDlg.open) rmDlg.close(); else checkReminder(); });
     $('#s-remind-at').addEventListener('change', e => { if (/^\d{2}:\d{2}$/.test(e.target.value)) { s.remindAt = e.target.value; saveSettings(); toast('Gespeichert'); } });
 
+    $('#s-follow').checked = s.followUp !== false;
+    $('#s-follow-min').value = String(s.followUpMin || 120);
+    if (!$('#s-follow-min').value) $('#s-follow-min').value = '120';
+    $('#s-follow').addEventListener('change', e => { s.followUp = e.target.checked; saveSettings(); });
+    $('#s-follow-min').addEventListener('change', e => { s.followUpMin = +e.target.value; saveSettings(); toast('Gespeichert'); });
+    if (NATIVE) {
+      $('#bk-card').hidden = false;
+      $('#s-bk').checked = s.autoBackup !== false;
+      $('#s-bk').addEventListener('change', e => { s.autoBackup = e.target.checked; saveSettings(); if (s.autoBackup) autoBackup(false); });
+      $('#s-bk-now').addEventListener('click', () => autoBackup(true));
+      renderBkNote();
+    }
     $('#s-remind-note').textContent = NATIVE
       ? 'Die App meldet sich abends selbst – auch wenn sie geschlossen ist – und nur, wenn für heute noch nichts eingetragen ist.'
       : 'Im Browser erscheint das Fenster nur, wenn die App geöffnet ist. Eine automatische Meldung bei geschlossener App gibt es nur mit der Android-App.';
@@ -959,7 +984,7 @@
       setTimeout(() => URL.revokeObjectURL(url), 4000);
     };
     $('#exp-json').addEventListener('click', () => {
-      download('migraene-sicherung-' + L.dayKey(Date.now()) + '.json', 'application/json', JSON.stringify({ app: 'luftdruck-migraene', version: 1, exported: new Date().toISOString(), settings: state.settings, attacks: state.attacks, checks: state.checks }, null, 1));
+      download('migraene-sicherung-' + L.dayKey(Date.now()) + '.json', 'application/json', backupJson());
       toast('Sicherung gespeichert');
     });
     $('#exp-csv').addEventListener('click', () => {
@@ -999,12 +1024,47 @@
   const rmState = store.get(K.remind, {});   // {snooze: ms, done: 'YYYY-MM-DD'}
   const saveRm = () => store.set(K.remind, rmState);
   function dayDone(key) { return !!state.checks[key] || state.attacks.some(a => L.dayKey(a.t) === key); }
+  const effDlg = $('#effdlg');
+  let effFor = null;
+  function dueFollow() {
+    const keep = state.follow.filter(f => state.attacks.some(a => a.id === f.id && a.meds && a.meds.length && !a.eff));
+    if (keep.length !== state.follow.length) { state.follow = keep; saveFollow(); }
+    const now = Date.now();
+    return keep.filter(f => f.due <= now).sort((a, b) => a.due - b.due)[0] || null;
+  }
+  function openEffDialog(f) {
+    const a = state.attacks.find(x => x.id === f.id); if (!a) return;
+    effFor = f.id;
+    $('#eff-txt').textContent = (a.meds || []).join(', ') + ' · eingetragen für ' + fTime.format(a.t) + ' Uhr am ' + fDM.format(a.t);
+    if (effDlg.showModal) effDlg.showModal(); else effDlg.setAttribute('open', '');
+  }
+  function closeEff() { if (effDlg.close) effDlg.close(); else effDlg.removeAttribute('open'); }
+  function setEffect(id, val) {
+    const a = state.attacks.find(x => x.id === id);
+    state.follow = state.follow.filter(f => f.id !== id); saveFollow();
+    if (!a) return;
+    a.eff = val; saveDiary(); renderAll();
+    if (effDlg.open && effFor === id) closeEff();
+    toast('Wirkung eingetragen');
+  }
+  [['#eff-gut', 'gut'], ['#eff-teil', 'teilweise'], ['#eff-keine', 'keine']].forEach(([sel, v]) => $(sel).addEventListener('click', () => { if (effFor) setEffect(effFor, v); }));
+  $('#eff-later').addEventListener('click', () => {
+    const f = state.follow.find(x => x.id === effFor);
+    if (f) { f.due = Date.now() + 30 * 60000; saveFollow(); }
+    closeEff();
+  });
+  effDlg.addEventListener('cancel', () => { const f = state.follow.find(x => x.id === effFor); if (f) { f.due = Date.now() + 30 * 60000; saveFollow(); } });
+
   function checkReminder() {
-    if (state.settings.remind === false || rmDlg.open || dlg.open || !$('#report').hidden || document.hidden) return;
+    if (rmDlg.open || effDlg.open || dlg.open || !$('#report').hidden || document.hidden) return;
+    const nowMs = Date.now();
+    const f = dueFollow();
+    if (f) { openEffDialog(f); return; }
+    if (state.settings.remind === false) return;
     const now = new Date(), key = L.dayKey(now.getTime());
     const m = /^(\d{2}):(\d{2})$/.exec(state.settings.remindAt || '20:00');
     const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), m ? +m[1] : 20, m ? +m[2] : 0).getTime();
-    if (now.getTime() < at || dayDone(key) || (rmState.snooze && now.getTime() < rmState.snooze)) return;
+    if (nowMs < at || dayDone(key) || (rmState.snooze && nowMs < rmState.snooze)) return;
     if (rmDlg.showModal) rmDlg.showModal(); else rmDlg.setAttribute('open', '');
   }
   function closeRm() { if (rmDlg.close) rmDlg.close(); else rmDlg.removeAttribute('open'); }
@@ -1025,7 +1085,6 @@
       const pend = await LN.getPending();
       const old = (pend.notifications || []).filter(n => n.id >= REMIND_ID0).map(n => ({ id: n.id }));
       if (old.length) await LN.cancel({ notifications: old });
-      if (state.settings.remind === false) return;
       let perm = await LN.checkPermissions();
       if (perm.display !== 'granted') perm = await LN.requestPermissions();
       if (perm.display !== 'granted') {
@@ -1033,10 +1092,17 @@
         return;
       }
       await LN.createChannel({ id: 'abend', name: 'Abend-Erinnerung', description: 'Frage „Wie ist es heute?“', importance: 4, visibility: 1 });
+      await LN.registerActionTypes({ types: [{ id: 'WIRKUNG', actions: [{ id: 'gut', title: 'Gut' }, { id: 'teilweise', title: 'Teilweise' }, { id: 'keine', title: 'Keine Wirkung' }] }] });
       const m = /^(\d{2}):(\d{2})$/.exec(state.settings.remindAt || '20:00');
       const hh = m ? +m[1] : 20, mm = m ? +m[2] : 0;
       const now = new Date(), list = [];
-      for (let d = 0; d < 30; d++) {
+      state.follow.forEach(f => {
+        const a = state.attacks.find(x => x.id === f.id);
+        if (!a || !(a.meds && a.meds.length) || a.eff || f.due < Date.now() + 10000) return;
+        let hs = 0; for (let i = 0; i < f.id.length; i++) hs = (hs * 31 + f.id.charCodeAt(i)) | 0;
+        list.push({ id: 30000000 + Math.abs(hs) % 9000000, title: 'Hat es geholfen?', body: a.meds.join(', ') + ' – tippe auf die Wirkung', channelId: 'abend', smallIcon: 'ic_stat_luftdruck', actionTypeId: 'WIRKUNG', extra: { attackId: f.id }, schedule: { at: new Date(f.due), allowWhileIdle: true } });
+      });
+      for (let d = 0; state.settings.remind !== false && d < 30; d++) {
         const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d, hh, mm, 0);
         if (at.getTime() < Date.now() + 10000) continue;
         const key = L.dayKey(at.getTime());
@@ -1051,6 +1117,46 @@
       if (schedAgain) { schedAgain = false; scheduleNative(); }
     }
   }
+  if (LN) {
+    LN.addListener('localNotificationActionPerformed', ev => {
+      const id = ev && ev.notification && ev.notification.extra && ev.notification.extra.attackId;
+      if (id && ['gut', 'teilweise', 'keine'].includes(ev.actionId)) setEffect(id, ev.actionId);
+    });
+  }
+
+  /* ---------- Automatische Sicherung (Android-App) ---------- */
+  const BK_DIR = 'Luftdruck-Sicherung';
+  const backupJson = () => JSON.stringify({ app: 'luftdruck-migraene', version: 1, exported: new Date().toISOString(), settings: state.settings, attacks: state.attacks, checks: state.checks }, null, 1);
+  let bkBusy = false;
+  async function autoBackup(force) {
+    if (!FS || bkBusy) return;
+    if (!force) {
+      if (state.settings.autoBackup === false) return;
+      const hasData = state.attacks.length || Object.keys(state.checks).length;
+      const changed = (bk.dirty || 0) > (bk.last || 0) || (!bk.last && hasData);
+      if (!changed || (bk.last && Date.now() - bk.last < 20 * 3600000)) return;
+    }
+    bkBusy = true;
+    try {
+      const name = 'migraene-sicherung-' + L.dayKey(Date.now()) + '.json';
+      await FS.writeFile({ path: BK_DIR + '/' + name, data: backupJson(), directory: 'DOCUMENTS', encoding: 'utf8', recursive: true });
+      const ls = await FS.readdir({ path: BK_DIR, directory: 'DOCUMENTS' });
+      const names = (ls.files || []).map(f => f.name || f).filter(n => /^migraene-sicherung-\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort().reverse();
+      for (const n of names.slice(7)) { try { await FS.deleteFile({ path: BK_DIR + '/' + n, directory: 'DOCUMENTS' }); } catch (e) { /* egal */ } }
+      bk.last = Date.now(); bk.err = null; store.set(K.bk, bk);
+      if (force) toast('Sicherung gespeichert');
+    } catch (e) {
+      bk.err = String(e && e.message || e).slice(0, 80); store.set(K.bk, bk);
+      if (force) toast('Sicherung nicht möglich: ' + bk.err);
+    } finally { bkBusy = false; renderBkNote(); }
+  }
+  function renderBkNote() {
+    const n = $('#s-bk-note'); if (!n) return;
+    n.textContent = bk.err ? 'Letzter Versuch fehlgeschlagen: ' + bk.err
+      : bk.last ? 'Letzte Sicherung: ' + fShortDT.format(bk.last) + ' · Ordner „Dokumente/' + BK_DIR + '“'
+      : 'Noch keine Sicherung erstellt.';
+  }
+
   async function testNotification() {
     try {
       let perm = await LN.checkPermissions();
@@ -1094,10 +1200,12 @@
   let rt;
   if (window.ResizeObserver) new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { if (state.tab === 'home') drawChart(); else if (state.tab === 'stats') renderStats(); }, 120); }).observe(document.body);
 
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(false); renderAll(); checkReminder(); scheduleNative(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(false); renderAll(); checkReminder(); scheduleNative(); autoBackup(false); } });
   setInterval(checkReminder, 30 * 1000);
+  setInterval(() => autoBackup(false), 30 * 60 * 1000);
   setTimeout(checkReminder, 1500);
   setTimeout(scheduleNative, 2500);
+  setTimeout(() => autoBackup(false), 6000);
   window.addEventListener('online', () => refresh(true));
   setInterval(() => { if (!document.hidden) { refresh(false); if (state.tab === 'home') renderHome(); } }, 15 * 60 * 1000);
   setInterval(() => { if (!document.hidden && state.tab === 'home') renderTop(); }, 60 * 1000);

@@ -117,6 +117,27 @@
     </div>
 
     <div class="card">
+      <h2>Nachfrage nach Medikament</h2>
+      <p class="muted">Trägt sie ein Medikament ein, fragt die App nach der eingestellten Zeit, ob es geholfen hat. Die Antwort fließt in die Auswertung ein.</p>
+      <label class="switch"><input type="checkbox" id="s-follow"><span>Nachfrage einschalten</span></label>
+      <div class="field" style="margin-top:10px">
+        <label for="s-follow-min">Nachfragen nach</label>
+        <select id="s-follow-min">
+          <option value="30">30 Minuten</option><option value="60">1 Stunde</option><option value="90">1,5 Stunden</option>
+          <option value="120">2 Stunden</option><option value="180">3 Stunden</option><option value="240">4 Stunden</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card" id="bk-card" hidden>
+      <h2>Automatische Sicherung</h2>
+      <p class="muted">Die App speichert sich beim Öffnen selbst eine Sicherungsdatei auf dem Handy – höchstens einmal am Tag und nur, wenn sich etwas geändert hat. Die letzten 7 bleiben erhalten.</p>
+      <label class="switch"><input type="checkbox" id="s-bk"><span>Automatisch sichern</span></label>
+      <p class="note-sm" id="s-bk-note"></p>
+      <button class="btn block" id="s-bk-now" type="button">Jetzt sichern</button>
+    </div>
+
+    <div class="card">
       <h2>Warnschwelle</h2>
       <p class="muted">Ab welcher Abweichung vom Vortag der Druck als „Druckwechsel“ markiert wird.</p>
       <div class="field" style="margin-top:10px">
@@ -207,6 +228,19 @@
       <button class="btn" type="button" id="rm-light">Leichter Kopfschmerz</button>
       <button class="btn primary" type="button" id="rm-mig">Migräne eintragen</button>
       <button class="link" type="button" id="rm-later">Später erinnern</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="effdlg" aria-labelledby="eff-title">
+  <div class="form">
+    <h2 id="eff-title">Hat es geholfen?</h2>
+    <p class="muted" id="eff-txt" style="margin-bottom:12px"></p>
+    <div class="ci-b">
+      <button class="btn primary" type="button" id="eff-gut">Gut</button>
+      <button class="btn" type="button" id="eff-teil">Teilweise</button>
+      <button class="btn" type="button" id="eff-keine">Keine Wirkung</button>
+      <button class="link" type="button" id="eff-later">In 30 Minuten nochmal fragen</button>
     </div>
   </div>
 </dialog>
